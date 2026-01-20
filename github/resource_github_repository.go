@@ -586,7 +586,7 @@ func calculateSecurityAndAnalysis(d *schema.ResourceData) *github.SecurityAndAna
 	return &securityAndAnalysis
 }
 
-func resourceGithubRepositoryObject(d *schema.ResourceData) *github.Repository {
+func resourceGithubRepositoryObject(d *schema.ResourceData, isOrganization bool) *github.Repository {
 	visibility := calculateVisibility(d)
 
 	repository := &github.Repository{
@@ -633,9 +633,11 @@ func resourceGithubRepositoryObject(d *schema.ResourceData) *github.Repository {
 		}
 	}
 
-	// only configure allow forking if repository is not public
+	// only configure allow forking if repository is not public AND owner is an organization
+	// allow_forking can only be set on organization-owned repositories; attempting to set it
+	// on personal (non-organization) repositories returns a 422 error from the GitHub API
 	allowForking, ok := d.Get("allow_forking").(bool)
-	if ok && visibility != "public" {
+	if ok && visibility != "public" && isOrganization {
 		repository.AllowForking = github.Ptr(allowForking)
 	}
 
@@ -649,7 +651,7 @@ func resourceGithubRepositoryCreate(ctx context.Context, d *schema.ResourceData,
 		return diag.Errorf("cannot set the default branch on a new repository to something other than 'main'")
 	}
 
-	repoReq := resourceGithubRepositoryObject(d)
+	repoReq := resourceGithubRepositoryObject(d, meta.(*Owner).IsOrganization)
 	owner := meta.(*Owner).name
 	repoName := repoReq.GetName()
 
@@ -922,7 +924,7 @@ func resourceGithubRepositoryUpdate(ctx context.Context, d *schema.ResourceData,
 
 	client := meta.(*Owner).v3client
 
-	repoReq := resourceGithubRepositoryObject(d)
+	repoReq := resourceGithubRepositoryObject(d, meta.(*Owner).IsOrganization)
 
 	// handle visibility updates separately from other fields
 	visibility := repoReq.GetVisibility()
@@ -1050,7 +1052,7 @@ func resourceGithubRepositoryDelete(ctx context.Context, d *schema.ResourceData,
 			if err := d.Set("archived", true); err != nil {
 				return diag.FromErr(err)
 			}
-			repoReq := resourceGithubRepositoryObject(d)
+			repoReq := resourceGithubRepositoryObject(d, meta.(*Owner).IsOrganization)
 			// Always remove `web_commit_signoff_required` when archiving, to avoid 422 error
 			repoReq.WebCommitSignoffRequired = nil
 			log.Printf("[DEBUG] Archiving repository on delete: %s/%s", owner, repoName)
